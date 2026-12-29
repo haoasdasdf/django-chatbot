@@ -10,7 +10,14 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import math
+import os
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -20,14 +27,57 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-from django.core.management.utils import get_random_secret_key
-
-SECRET_KEY = get_random_secret_key()
+load_dotenv(BASE_DIR / '.env')
+SECRET_KEY = os.getenv('DJANGO_SECRET_KEY')
+if not SECRET_KEY:
+    raise ImproperlyConfigured('DJANGO_SECRET_KEY must be set.')
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+def env_bool(name, default=False):
+    value = os.getenv(name, str(default)).strip().lower()
+    if value in ('true', '1', 'yes', 'on'):
+        return True
+    if value in ('false', '0', 'no', 'off'):
+        return False
+    raise ImproperlyConfigured(f'{name} must be a boolean.')
 
-ALLOWED_HOSTS = ['localhost', '127.0.0.1', '.herokuapp.com']
+
+DEBUG = env_bool('DJANGO_DEBUG')
+ALLOWED_HOSTS = [
+    host.strip() for host in os.getenv(
+        'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1'
+    ).split(',') if host.strip()
+]
+
+# Chat backend configuration. Secrets are never included in the browser response.
+CHAT_BACKEND_URL = os.getenv(
+    'CHAT_BACKEND_URL', 'http://127.0.0.1:8001/chat'
+).strip().rstrip('/')
+CHAT_BACKEND_API_TOKEN = os.getenv('CHAT_BACKEND_API_TOKEN', '').strip()
+CF_ACCESS_CLIENT_ID = os.getenv('CF_ACCESS_CLIENT_ID', '').strip()
+CF_ACCESS_CLIENT_SECRET = os.getenv('CF_ACCESS_CLIENT_SECRET', '').strip()
+
+if bool(CF_ACCESS_CLIENT_ID) != bool(CF_ACCESS_CLIENT_SECRET):
+    raise ImproperlyConfigured('Both Cloudflare Access credentials must be set together.')
+
+backend_url = urlsplit(CHAT_BACKEND_URL)
+if backend_url.scheme not in ('http', 'https') or not backend_url.hostname:
+    raise ImproperlyConfigured('CHAT_BACKEND_URL must be a valid HTTP or HTTPS URL.')
+if backend_url.username or backend_url.password:
+    raise ImproperlyConfigured('Do not put credentials in CHAT_BACKEND_URL.')
+if (
+    backend_url.scheme != 'https'
+    and backend_url.hostname not in ('localhost', '127.0.0.1', '::1')
+    and (CHAT_BACKEND_API_TOKEN or CF_ACCESS_CLIENT_ID)
+):
+    raise ImproperlyConfigured('Use HTTPS when sending backend credentials to a remote host.')
+
+try:
+    CHAT_BACKEND_TIMEOUT = float(os.getenv('CHAT_BACKEND_TIMEOUT', '25'))
+except ValueError:
+    raise ImproperlyConfigured('CHAT_BACKEND_TIMEOUT must be a number.') from None
+if not math.isfinite(CHAT_BACKEND_TIMEOUT) or CHAT_BACKEND_TIMEOUT <= 0:
+    raise ImproperlyConfigured('CHAT_BACKEND_TIMEOUT must be positive and finite.')
 
 
 # Application definition
@@ -75,12 +125,20 @@ WSGI_APPLICATION = 'chatbot.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+database_url = os.getenv('DATABASE_URL', '').strip()
+if database_url:
+    # Keep ASGI database connections short-lived; configure PostgreSQL TLS in the URL.
+    try:
+        DATABASES = {'default': dj_database_url.parse(database_url, conn_max_age=0)}
+    except (ValueError, TypeError, KeyError):
+        raise ImproperlyConfigured('DATABASE_URL is invalid.') from None
+else:
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'db.sqlite3',
+        }
     }
-}
 
 
 # Password validation

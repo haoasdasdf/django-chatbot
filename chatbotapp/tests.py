@@ -1,5 +1,9 @@
 """Chatbot tests using the local mock, without an external LLM or Redis."""
 import asyncio
+import json
+import os
+import subprocess
+import sys
 from uuid import UUID, uuid4
 
 import httpx
@@ -31,13 +35,19 @@ def mock_post(payload):
 
 
 @pytest.fixture
-def backend(monkeypatch):
+def backend(monkeypatch, settings):
     """Route Django's HTTP calls to the stateless FastAPI mock in process."""
     calls = []
+    settings.CHAT_BACKEND_URL = 'http://127.0.0.1:8001/chat'
+    settings.CHAT_BACKEND_TIMEOUT = 25.0
+    settings.CHAT_BACKEND_API_TOKEN = 'test-only-token'
+    settings.CF_ACCESS_CLIENT_ID = ''
+    settings.CF_ACCESS_CLIENT_SECRET = ''
 
-    def post(url, *, json, timeout):
-        assert url == views.CHAT_BACKEND_URL
-        assert timeout == 10.0
+    def post(url, *, json, headers, timeout):
+        assert url == settings.CHAT_BACKEND_URL
+        assert timeout == settings.CHAT_BACKEND_TIMEOUT
+        assert headers == {'Authorization': 'Bearer test-only-token'}
         calls.append(json)
         return mock_post(json)
 
@@ -145,3 +155,80 @@ def test_backend_timeout(client, monkeypatch):
 
 def test_mock_requires_session_id():
     expect('Missing mock session ID HTTP status', mock_post({'message': 'Hello'}).status_code, 422)
+
+
+@pytest.mark.parametrize('token, cf_id, cf_secret, expected_headers', [
+    ('', '', '', {}),
+    ('test-token', '', '', {'Authorization': 'Bearer test-token'}),
+    ('', 'test-id', 'test-secret', {
+        'CF-Access-Client-Id': 'test-id', 'CF-Access-Client-Secret': 'test-secret',
+    }),
+    ('test-token', 'test-id', 'test-secret', {
+        'Authorization': 'Bearer test-token',
+        'CF-Access-Client-Id': 'test-id', 'CF-Access-Client-Secret': 'test-secret',
+    }),
+], ids=['no-auth', 'bearer', 'cloudflare-access', 'both'])
+def test_backend_request_configuration(monkeypatch, settings, token, cf_id, cf_secret, expected_headers):
+    settings.CHAT_BACKEND_URL = 'https://example.invalid/chat'
+    settings.CHAT_BACKEND_TIMEOUT = 17.5
+    settings.CHAT_BACKEND_API_TOKEN = token
+    settings.CF_ACCESS_CLIENT_ID = cf_id
+    settings.CF_ACCESS_CLIENT_SECRET = cf_secret
+
+    def post(url, *, json, headers, timeout):
+        expect('Configured backend URL', url, 'https://example.invalid/chat')
+        expect('Configured timeout', timeout, 17.5)
+        expect('Authentication headers (test values)', headers, expected_headers)
+        expect('Chat payload', json, {'session_id': 'test-session', 'message': 'Hello'})
+        return httpx.Response(200, json={'answer': 'Hello'}, request=httpx.Request('POST', url))
+
+    monkeypatch.setattr(views.httpx, 'post', post)
+    expect('Backend reply', views.reply('test-session', 'Hello'), 'Hello')
+
+
+def test_environment_settings():
+    # Import settings in a new process with synthetic values, without connecting to a database.
+    env = dict(os.environ, DJANGO_SECRET_KEY='test-only-secret', DJANGO_DEBUG='True',
+               DJANGO_ALLOWED_HOSTS='test.example, localhost', CHAT_BACKEND_TIMEOUT='18.5',
+               CHAT_BACKEND_URL='https://example.invalid/chat', CHAT_BACKEND_API_TOKEN='test-token',
+               CF_ACCESS_CLIENT_ID='test-id', CF_ACCESS_CLIENT_SECRET='test-secret',
+               DATABASE_URL='postgresql://test:test@localhost/testdb?sslmode=require')
+    code = """
+import json
+from chatbot import settings as s
+print(json.dumps({
+    'debug': s.DEBUG,
+    'hosts': s.ALLOWED_HOSTS,
+    'timeout': s.CHAT_BACKEND_TIMEOUT,
+    'url': s.CHAT_BACKEND_URL,
+    'token_configured': bool(s.CHAT_BACKEND_API_TOKEN),
+    'cloudflare_configured': bool(s.CF_ACCESS_CLIENT_ID and s.CF_ACCESS_CLIENT_SECRET),
+    'db_engine': s.DATABASES['default']['ENGINE'],
+    'db_name': s.DATABASES['default']['NAME'],
+}))
+"""
+    result = json.loads(subprocess.check_output([sys.executable, '-c', code], env=env, text=True))
+    expect('Environment configuration', result, {
+        'debug': True, 'hosts': ['test.example', 'localhost'], 'timeout': 18.5,
+        'url': 'https://example.invalid/chat', 'token_configured': True,
+        'cloudflare_configured': True, 'db_engine': 'django.db.backends.postgresql',
+        'db_name': 'testdb',
+    })
+
+
+@pytest.mark.parametrize('overrides', [
+    {'DJANGO_DEBUG': 'oops'},
+    {'CHAT_BACKEND_TIMEOUT': '0'},
+    {'CF_ACCESS_CLIENT_ID': 'test-id', 'CF_ACCESS_CLIENT_SECRET': ''},
+    {'CHAT_BACKEND_URL': 'http://example.invalid/chat', 'CHAT_BACKEND_API_TOKEN': 'test-token'},
+], ids=['invalid-debug', 'invalid-timeout', 'partial-cloudflare', 'insecure-remote-auth'])
+def test_invalid_environment_configuration(overrides):
+    env = dict(os.environ, DJANGO_SECRET_KEY='test-only-secret', DJANGO_DEBUG='False',
+               DJANGO_ALLOWED_HOSTS='localhost', CHAT_BACKEND_TIMEOUT='25',
+               CHAT_BACKEND_URL='http://127.0.0.1:8001/chat', CHAT_BACKEND_API_TOKEN='',
+               CF_ACCESS_CLIENT_ID='', CF_ACCESS_CLIENT_SECRET='', DATABASE_URL='')
+    env.update(overrides)
+    result = subprocess.run([sys.executable, '-c', 'import chatbot.settings'],
+                            env=env, capture_output=True, text=True)
+    expect('Invalid configuration is rejected', result.returncode != 0, True)
+    expect('Configuration error reported', 'ImproperlyConfigured' in result.stderr, True)

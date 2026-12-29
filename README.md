@@ -7,6 +7,8 @@ chatbot in django
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
+# Generate a private local key once (preserves an existing .env).
+(umask 077; test -e .env || python -c 'import secrets; print("DJANGO_SECRET_KEY=" + secrets.token_urlsafe(64))' > .env)
 python manage.py migrate
 uvicorn chatbot.asgi:application --reload --port 8000
 ```
@@ -45,3 +47,30 @@ from the Heroku Dashboard's Deploy tab and select the `heroku` branch, not
 (secret key, database, static files, backend URL) is ready. The promotion job
 is the CI gate; verify the Heroku release after the first promoted commit.
 See [Heroku GitHub integration](https://devcenter.heroku.com/articles/github-integration).
+
+## Secret key
+
+Django reads `DJANGO_SECRET_KEY` from the process environment or the ignored
+local `.env` file. Never commit the real key. `.env.example` lists the configuration variables and safe local defaults. For Heroku, generate a separate random key and set it in
+Settings > Config Vars under `DJANGO_SECRET_KEY` before deploying. Keep the same
+key across deploys. Set `CHAT_BACKEND_URL` to the reachable FastAPI endpoint in
+Heroku Config Vars; the example URL is for local development only. CI generates
+a temporary key for each test run.
+
+## Environment configuration
+
+Copy the variable names from `.env.example`. Django reads local `.env` values
+without overriding process environment variables; use Config Vars on Heroku.
+
+- `DJANGO_DEBUG`: keep `False` in production.
+- `DJANGO_ALLOWED_HOSTS`: comma-separated hostnames (no scheme or port). Set the
+  exact Heroku app hostname in production.
+- `CHAT_BACKEND_URL`: use HTTPS for remote endpoints.
+- `CHAT_BACKEND_API_TOKEN`: optional Bearer token shared with FastAPI, required
+  before exposing FastAPI publicly. Never commit the token.
+- `CHAT_BACKEND_TIMEOUT`: timeout in seconds (default 25).
+- `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: optional Cloudflare Access
+  service credentials. Set both or neither.
+- `DATABASE_URL`: optional PostgreSQL URL. If blank, Django uses local SQLite.
+  For the current database-backed sessions on Heroku, configure a persistent
+  PostgreSQL database before deploying and use SSL (e.g. `sslmode=require`).

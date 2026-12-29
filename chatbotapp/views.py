@@ -1,28 +1,31 @@
-import os
 from uuid import uuid4
 
 import httpx
+from django.conf import settings
 from django.shortcuts import render
 from django.http import HttpResponse
 from django.views.decorators.http import require_POST
-
-CHAT_BACKEND_URL = os.getenv(
-    'CHAT_BACKEND_URL', 'http://127.0.0.1:8001/chat'
-).rstrip('/')
-
 
 def home(request):
     return render(request, 'home.html')
 
 
 def reply(session_id, question):
+    headers = {}
+    if settings.CHAT_BACKEND_API_TOKEN:
+        headers['Authorization'] = f'Bearer {settings.CHAT_BACKEND_API_TOKEN}'
+    if settings.CF_ACCESS_CLIENT_ID and settings.CF_ACCESS_CLIENT_SECRET:
+        headers['CF-Access-Client-Id'] = settings.CF_ACCESS_CLIENT_ID
+        headers['CF-Access-Client-Secret'] = settings.CF_ACCESS_CLIENT_SECRET
+
     response = httpx.post(
-        CHAT_BACKEND_URL,
+        settings.CHAT_BACKEND_URL,
         json={
             'session_id': session_id,
             'message': question,
         },
-        timeout=10.0,
+        headers=headers,
+        timeout=settings.CHAT_BACKEND_TIMEOUT,
     )
     response.raise_for_status()
     answer = response.json()['answer']

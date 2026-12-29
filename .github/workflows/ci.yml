@@ -2,7 +2,8 @@ name: CI
 
 on:
   push:
-  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -34,3 +35,30 @@ jobs:
           python manage.py makemigrations --check --dry-run
       - name: Run tests
         run: python -m pytest
+
+  promote:
+    name: Promote tested main to heroku
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: promote-heroku
+      cancel-in-progress: false
+    steps:
+      - name: Check out the tested commit
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Push tested commit to heroku
+        shell: bash
+        run: |
+          current_main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$current_main" != "$GITHUB_SHA" ]; then
+            echo "main has moved; skipping promotion of an outdated commit."
+            exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/heroku"

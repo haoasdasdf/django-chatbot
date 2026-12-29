@@ -34,9 +34,14 @@ Redis, external API, or separately running mock server is required.
 
 ## CI/CD
 
-GitHub Actions runs the Django checks and pytest on pushes and pull requests.
+GitHub Actions runs the Django checks and pytest on pushes to `main`, pull
+requests, and manual runs. After a successful push to `main`, the promotion job pushes
+the exact tested commit to the `heroku` branch without force-pushing. Failed
+checks, pull requests, and outdated commits cannot promote a release.
+
 For automatic Heroku deployment, connect this repository to the existing app
-from the Heroku Dashboard's Deploy tab, choose `main`, select **Wait for CI to
-pass before deploy**, and enable automatic deploys only after the Heroku app's
-production configuration (secret key, database, static files, backend URL) is
-ready. See [Heroku GitHub integration](https://devcenter.heroku.com/articles/github-integration).
+from the Heroku Dashboard's Deploy tab and select the `heroku` branch, not
+`main`. Enable automatic deploys only after the production configuration
+(secret key, database, static files, backend URL) is ready. The promotion job
+is the CI gate; verify the Heroku release after the first promoted commit.
+See [Heroku GitHub integration](https://devcenter.heroku.com/articles/github-integration).

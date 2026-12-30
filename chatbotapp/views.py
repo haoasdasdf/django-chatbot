@@ -10,7 +10,7 @@ def home(request):
     return render(request, 'home.html')
 
 
-def reply(session_id, question):
+def reply(session_id, question, new_chat):
     headers = {}
     if settings.CHAT_BACKEND_API_TOKEN:
         headers['Authorization'] = f'Bearer {settings.CHAT_BACKEND_API_TOKEN}'
@@ -23,6 +23,7 @@ def reply(session_id, question):
         json={
             'session_id': session_id,
             'message': question,
+            'new_chat': new_chat,
         },
         headers=headers,
         timeout=settings.CHAT_BACKEND_TIMEOUT,
@@ -51,7 +52,7 @@ def bot_response(request):
         return HttpResponse('会話の有効期限が切れました。', status=410)
 
     try:
-        answer = reply(conversation_id, question)
+        answer = reply(conversation_id, question, new_chat=is_new_conversation)
     except httpx.HTTPStatusError as error:
         if error.response.status_code == 410:
             return HttpResponse('会話の有効期限が切れました。', status=410)

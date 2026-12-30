@@ -10,6 +10,7 @@ python -m pip install -r requirements-dev.txt
 # Generate a private local key once (preserves an existing .env).
 (umask 077; test -e .env || python -c 'import secrets; print("DJANGO_SECRET_KEY=" + secrets.token_urlsafe(64))' > .env)
 python manage.py migrate
+python manage.py collectstatic --noinput
 uvicorn chatbot.asgi:application --reload --port 8000
 ```
 
@@ -74,3 +75,22 @@ without overriding process environment variables; use Config Vars on Heroku.
 - `DATABASE_URL`: optional PostgreSQL URL. If blank, Django uses local SQLite.
   For the current database-backed sessions on Heroku, configure a persistent
   PostgreSQL database before deploying and use SSL (e.g. `sslmode=require`).
+
+## Chat backend request
+
+Django sends `session_id`, `message`, and `new_chat` to FastAPI. Django sets
+`new_chat=true` only when it generates a new conversation UUID, and
+`new_chat=false` for subsequent messages. The browser does not control this flag. FastAPI also accepts `null` or an
+omitted flag as a follow-up.
+The existing UI and the stateless mock's `expire` trigger are unchanged.
+
+## Frontend files
+
+- `chatbotapp/templates/home.html`: HTML layout and Django template tags.
+- `chatbotapp/static/chatbotapp/chat.js`: browser chat and session-storage logic.
+- `chatbotapp/static/chatbotapp/chat.css`: chat styling.
+
+WhiteNoise serves collected static assets with `DEBUG=False`, including on
+Heroku. Run `python manage.py collectstatic --noinput` after editing the static
+files, before starting Uvicorn or running tests. Heroku runs collectstatic during
+its Python build. The generated `staticfiles/` directory is ignored by Git.

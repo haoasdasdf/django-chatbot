@@ -1,0 +1,51 @@
+.log-window {
+    width: 100%;
+    max-height: 500px;
+    overflow-y: auto;
+    background-color: lightgray;
+    padding: 20px;
+    margin-bottom: 30px;
+}
+
+.chat-text-color1,
+.chat-text-color2 {
+    display: flex;
+    width: 100%;
+    margin: 0 0 12px;
+}
+
+.chat-text-color1:last-child,
+.chat-text-color2:last-child {
+    margin-bottom: 0;
+}
+
+.chat-text-color1 {
+    justify-content: flex-start;
+}
+
+.chat-text-color2 {
+    justify-content: flex-end;
+}
+
+.chat-text-color1 > span,
+.chat-text-color2 > span {
+    display: block;
+    box-sizing: border-box;
+    max-width: 90%;
+    min-width: 0;
+    color: black;
+    border-radius: 10px;
+    padding: 10px;
+    line-height: 1.5;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.chat-text-color1 > span {
+    background-color: white;
+}
+
+.chat-text-color2 > span {
+    background-color: lightcyan;
+}

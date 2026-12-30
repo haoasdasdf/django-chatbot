@@ -1,6 +1,6 @@
 # Stateless mock for testing Django's normal and expired-response flows.
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, StrictBool
 
 app = FastAPI()
 
@@ -8,6 +8,7 @@ app = FastAPI()
 class ChatRequest(BaseModel):
     session_id: str
     message: str
+    new_chat: StrictBool | None = None
 
 
 @app.post('/chat')

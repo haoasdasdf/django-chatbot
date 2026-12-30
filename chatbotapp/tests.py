@@ -10,6 +10,7 @@ import httpx
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.templatetags.static import static
 
 from chatbotapp import views
 from sample.mock_server import app
@@ -79,8 +80,8 @@ def test_first_message_and_follow_up(client, backend):
     expect('Reused conversation ID', second['X-Conversation-ID'], conversation_id)
     expect('Follow-up reply', second.content.decode(), 'BOT: Mock response: Follow-up')
     expect('Backend request payloads', backend, [
-        {'session_id': conversation_id, 'message': 'Hello'},
-        {'session_id': conversation_id, 'message': 'Follow-up'},
+        {'session_id': conversation_id, 'message': 'Hello', 'new_chat': True},
+        {'session_id': conversation_id, 'message': 'Follow-up', 'new_chat': False},
     ])
 
 
@@ -154,7 +155,7 @@ def test_backend_timeout(client, monkeypatch):
 
 
 def test_mock_requires_session_id():
-    expect('Missing mock session ID HTTP status', mock_post({'message': 'Hello'}).status_code, 422)
+    expect('Missing mock session ID HTTP status', mock_post({'message': 'Hello', 'new_chat': True}).status_code, 422)
 
 
 @pytest.mark.parametrize('token, cf_id, cf_secret, expected_headers', [
@@ -179,11 +180,11 @@ def test_backend_request_configuration(monkeypatch, settings, token, cf_id, cf_s
         expect('Configured backend URL', url, 'https://example.invalid/chat')
         expect('Configured timeout', timeout, 17.5)
         expect('Authentication headers (test values)', headers, expected_headers)
-        expect('Chat payload', json, {'session_id': 'test-session', 'message': 'Hello'})
+        expect('Chat payload', json, {'session_id': 'test-session', 'message': 'Hello', 'new_chat': True})
         return httpx.Response(200, json={'answer': 'Hello'}, request=httpx.Request('POST', url))
 
     monkeypatch.setattr(views.httpx, 'post', post)
-    expect('Backend reply', views.reply('test-session', 'Hello'), 'Hello')
+    expect('Backend reply', views.reply('test-session', 'Hello', new_chat=True), 'Hello')
 
 
 def test_environment_settings():
@@ -232,3 +233,28 @@ def test_invalid_environment_configuration(overrides):
                             env=env, capture_output=True, text=True)
     expect('Invalid configuration is rejected', result.returncode != 0, True)
     expect('Configuration error reported', 'ImproperlyConfigured' in result.stderr, True)
+
+
+@pytest.mark.parametrize('optional_flag', [{}, {'new_chat': None}], ids=['omitted', 'null'])
+def test_mock_accepts_optional_new_chat(optional_flag):
+    expect('Optional new_chat HTTP status', mock_post({'session_id': 'test-session', 'message': 'Hello', **optional_flag}).status_code, 200)
+
+
+def test_browser_cannot_override_new_chat(client, backend):
+    conversation_id = send(client, 'Hello')['X-Conversation-ID']
+    response = client.post(reverse('bot_response'), {
+        'input_text': 'Follow-up', 'conversation_id': conversation_id, 'new_chat': 'true',
+    })
+    expect('Follow-up status', response.status_code, 200)
+    expect('Django decides new_chat independently', backend[-1]['new_chat'], False)
+
+
+def test_static_frontend_assets(client):
+    home = client.get(reverse('home'))
+    for name, snippet in [('chat.js', b'function loadChat()'), ('chat.css', b'.log-window')]:
+        url = static('chatbotapp/' + name)
+        expect(f'{name} referenced by template', url.encode() in home.content, True)
+        response = client.get(url)
+        expect(f'{name} HTTP status', response.status_code, 200)
+        body = b''.join(response.streaming_content) if response.streaming else response.content
+        expect(f'{name} contains expected code', snippet in body, True)

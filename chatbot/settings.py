@@ -142,6 +142,34 @@ else:
     }
 
 
+# SQLite files in Heroku release dynos are not shared with web dynos.
+# Keep chat session IDs in signed cookies when no persistent DB is configured.
+SESSION_ENGINE = (
+    'django.contrib.sessions.backends.db'
+    if DATABASES['default']['ENGINE'] == 'django.db.backends.postgresql'
+    else 'django.contrib.sessions.backends.signed_cookies'
+)
+
+# Report unexpected request errors to server logs even with DEBUG=False.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'handlers': {
+        'request_errors': {
+            'class': 'logging.StreamHandler',
+            'level': 'ERROR',
+        },
+    },
+    'loggers': {
+        'django.request': {
+            'handlers': ['request_errors'],
+            'level': 'ERROR',
+            'propagate': False,
+        },
+    },
+}
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 

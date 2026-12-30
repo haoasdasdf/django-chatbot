@@ -206,6 +206,7 @@ print(json.dumps({
     'cloudflare_configured': bool(s.CF_ACCESS_CLIENT_ID and s.CF_ACCESS_CLIENT_SECRET),
     'db_engine': s.DATABASES['default']['ENGINE'],
     'db_name': s.DATABASES['default']['NAME'],
+    'session_engine': s.SESSION_ENGINE,
 }))
 """
     result = json.loads(subprocess.check_output([sys.executable, '-c', code], env=env, text=True))
@@ -214,6 +215,7 @@ print(json.dumps({
         'url': 'https://example.invalid/chat', 'token_configured': True,
         'cloudflare_configured': True, 'db_engine': 'django.db.backends.postgresql',
         'db_name': 'testdb',
+        'session_engine': 'django.contrib.sessions.backends.db',
     })
 
 
@@ -258,3 +260,48 @@ def test_static_frontend_assets(client):
         expect(f'{name} HTTP status', response.status_code, 200)
         body = b''.join(response.streaming_content) if response.streaming else response.content
         expect(f'{name} contains expected code', snippet in body, True)
+
+
+@pytest.mark.django_db
+def test_chat_without_migrated_database():
+    # A fresh SQLite database has no django_session table, as on a Heroku web dyno.
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE='chatbot.settings',
+               DJANGO_SECRET_KEY='test-only-secret', DJANGO_DEBUG='False',
+               DJANGO_ALLOWED_HOSTS='testserver',
+               CHAT_BACKEND_URL='http://127.0.0.1:8001/chat',
+               CHAT_BACKEND_API_TOKEN='', CF_ACCESS_CLIENT_ID='',
+               CF_ACCESS_CLIENT_SECRET='', DATABASE_URL='sqlite:///:memory:')
+    code = """
+import django
+django.setup()
+import json
+from django.conf import settings
+from django.db import connection
+from django.test import Client
+from unittest.mock import patch
+with patch('chatbotapp.views.reply', return_value='OK') as backend:
+    client = Client()
+    first = client.post('/bot_response/', {'input_text': 'Hello'})
+    conversation_id = first['X-Conversation-ID']
+    followup = client.post('/bot_response/', {
+        'input_text': 'Next', 'conversation_id': conversation_id,
+    })
+    client.cookies[settings.SESSION_COOKIE_NAME] = 'tampered'
+    tampered = client.post('/bot_response/', {
+        'input_text': 'Next', 'conversation_id': conversation_id,
+    })
+    print(json.dumps({
+        'session_engine': settings.SESSION_ENGINE,
+        'database_tables': connection.introspection.table_names(),
+        'first': first.status_code,
+        'followup': followup.status_code,
+        'tampered': tampered.status_code,
+        'backend_calls': backend.call_count,
+    }))
+"""
+    result = json.loads(subprocess.check_output([sys.executable, '-c', code], env=env, text=True))
+    expect('Heroku chat without migrated DB', result, {
+        'session_engine': 'django.contrib.sessions.backends.signed_cookies',
+        'database_tables': [], 'first': 200, 'followup': 200,
+        'tampered': 410, 'backend_calls': 2,
+    })

@@ -72,9 +72,13 @@ without overriding process environment variables; use Config Vars on Heroku.
 - `CHAT_BACKEND_TIMEOUT`: timeout in seconds (default 25).
 - `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`: optional Cloudflare Access
   service credentials. Set both or neither.
-- `DATABASE_URL`: optional PostgreSQL URL. If blank, Django uses local SQLite.
-  For the current database-backed sessions on Heroku, configure a persistent
-  PostgreSQL database before deploying and use SSL (e.g. `sslmode=require`).
+- `DATABASE_URL`: optional PostgreSQL URL. Without PostgreSQL, Django uses
+  SQLite for database features and signed cookies for chat session IDs, so chat
+  works on Heroku without a persistent database. With PostgreSQL configured,
+  Django uses database-backed sessions; use SSL (e.g. `sslmode=require`).
+  Signed cookies are not encrypted: do not store secrets or conversation text
+  in them. Existing sessions may expire when switching session backends.
+  Keep `DJANGO_DEBUG=False`; unexpected request errors appear in server logs.
 
 ## Chat backend request
 
